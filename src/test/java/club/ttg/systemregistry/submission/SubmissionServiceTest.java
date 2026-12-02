@@ -169,6 +169,80 @@ class SubmissionServiceTest {
         assertThat(mine.getStatus()).isEqualTo(SubmissionStatus.PENDING);
     }
 
+    @Test
+    void scheduledRefreshPicksUpNewReleaseOfCatalogSystem() {
+        SystemSubmission approved = approved(REPOSITORY, MANIFEST);
+        given(repository.findApproved()).willReturn(List.of(approved));
+        given(repository.findById(approved.getId())).willReturn(Optional.of(approved));
+        given(manifestFetcher.fetch(any())).willReturn(release("2.0.0"));
+
+        var summary = service.refreshApprovedManifests();
+
+        assertThat(summary.updated()).isEqualTo(1);
+        assertThat(approved.getSystemVersion()).isEqualTo("2.0.0");
+        assertThat(approved.getStatus()).isEqualTo(SubmissionStatus.APPROVED);
+    }
+
+    @Test
+    void scheduledRefreshLeavesUnchangedManifestAlone() {
+        SystemSubmission approved = approved(REPOSITORY, MANIFEST);
+        Instant syncedAt = approved.getManifestSyncedAt();
+        given(repository.findApproved()).willReturn(List.of(approved));
+        given(repository.findById(approved.getId())).willReturn(Optional.of(approved));
+        given(manifestFetcher.fetch(any())).willReturn(manifest(REPOSITORY + "/releases/download/v1/s.zip", null));
+
+        var summary = service.refreshApprovedManifests();
+
+        assertThat(summary.unchanged()).isEqualTo(1);
+        assertThat(approved.getManifestSyncedAt()).isEqualTo(syncedAt);
+    }
+
+    @Test
+    void brokenSystemDoesNotStopRefreshOfOthers() {
+        SystemSubmission broken = approved("https://github.com/a/broken",
+                "https://github.com/a/broken/releases/latest/download/system.json");
+        SystemSubmission healthy = approved(REPOSITORY, MANIFEST);
+        given(repository.findApproved()).willReturn(List.of(broken, healthy));
+        given(repository.findById(healthy.getId())).willReturn(Optional.of(healthy));
+        given(manifestFetcher.fetch(URI.create(broken.getManifestUrl())))
+                .willThrow(new InvalidManifestException("сломан"));
+        given(manifestFetcher.fetch(URI.create(MANIFEST))).willReturn(release("2.0.0"));
+
+        var summary = service.refreshApprovedManifests();
+
+        assertThat(summary.failed()).isEqualTo(1);
+        assertThat(summary.updated()).isEqualTo(1);
+        assertThat(healthy.getSystemVersion()).isEqualTo("2.0.0");
+    }
+
+    @Test
+    void scheduledRefreshSkipsSystemTakenDownMeanwhile() {
+        SystemSubmission approved = approved(REPOSITORY, MANIFEST);
+        given(repository.findApproved()).willReturn(List.of(approved));
+        given(repository.findById(approved.getId())).willReturn(Optional.of(approved));
+        given(manifestFetcher.fetch(any())).willAnswer(call -> {
+            approved.reject(MODERATOR, "снята", NOW);
+            return release("2.0.0");
+        });
+
+        var summary = service.refreshApprovedManifests();
+
+        assertThat(summary.unchanged()).isEqualTo(1);
+        assertThat(approved.getSystemVersion()).isEqualTo("1.0.0");
+    }
+
+    @Test
+    void refreshCannotMoveArchiveOutOfRepositoryOnSchedule() {
+        SystemSubmission approved = approved(REPOSITORY, MANIFEST);
+        given(repository.findApproved()).willReturn(List.of(approved));
+        given(manifestFetcher.fetch(any())).willReturn(manifest("https://github.com/evil/x/releases/download/v2/s.zip", null));
+
+        var summary = service.refreshApprovedManifests();
+
+        assertThat(summary.failed()).isEqualTo(1);
+        assertThat(approved.getDownloadUrl()).isEqualTo(REPOSITORY + "/releases/download/v1/s.zip");
+    }
+
     private static SubmissionRequest request(String manifestUrl) {
         return new SubmissionRequest(manifestUrl, "Описание");
     }
@@ -176,6 +250,13 @@ class SubmissionServiceTest {
     private static SystemManifest manifest(String download, String updateManifest) {
         return new SystemManifest("s", "Система", "1.0.0", null, null,
                 SystemManifest.Compatibility.NONE, download, updateManifest, "{}");
+    }
+
+    /** Новый релиз той же системы: другая версия и архив, другой текст манифеста. */
+    private static SystemManifest release(String version) {
+        return new SystemManifest("s", "Система", version, null, null, SystemManifest.Compatibility.NONE,
+                REPOSITORY + "/releases/download/v" + version + "/s.zip", null,
+                "{\"version\":\"" + version + "\"}");
     }
 
     private static SystemSubmission pending(String repositoryUrl, String manifestUrl) {

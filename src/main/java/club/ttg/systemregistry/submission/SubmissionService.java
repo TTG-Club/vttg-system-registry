@@ -5,6 +5,8 @@ import club.ttg.systemregistry.manifest.SystemManifest;
 import club.ttg.systemregistry.manifest.UrlPolicy;
 import club.ttg.systemregistry.submission.api.SubmissionRequest;
 import club.ttg.systemregistry.submission.api.SubmissionResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -27,6 +29,8 @@ import java.util.UUID;
  */
 @Service
 public class SubmissionService {
+
+    private static final Logger log = LoggerFactory.getLogger(SubmissionService.class);
 
     private final SystemSubmissionRepository repository;
     private final ManifestFetcher manifestFetcher;
@@ -105,6 +109,68 @@ public class SubmissionService {
             submission.refreshManifest(manifest, clock.instant());
             return SubmissionResponse.from(submission);
         });
+    }
+
+    /**
+     * Перечитывает {@code system.json} всех систем из каталога — то же, что
+     * кнопка автора «Перечитать манифест», только без автора: так снимок в
+     * реестре догоняет новые релизы сам. Проверки те же: архив и канал
+     * обновлений в том же репозитории, id системы прежний.
+     *
+     * Снимок переписывается, только если манифест изменился, — иначе каждый
+     * проход двигал бы {@code updatedAt} без причины. Сбой одной системы
+     * (репозиторий недоступен, манифест сломан) пишется в лог и не мешает
+     * остальным: в каталоге остаётся прежний снимок.
+     */
+    public ManifestRefreshSummary refreshApprovedManifests() {
+        List<CatalogSource> sources = readOnly.execute(status -> repository.findApproved().stream()
+                .map(submission -> new CatalogSource(
+                        submission.getId(),
+                        submission.getSystemId(),
+                        submission.getRepositoryUrl(),
+                        submission.getManifestUrl()))
+                .toList());
+
+        int updated = 0;
+        int unchanged = 0;
+        int failed = 0;
+
+        for (CatalogSource source : sources) {
+            try {
+                if (refreshApproved(source)) {
+                    updated++;
+                } else {
+                    unchanged++;
+                }
+            } catch (RuntimeException exception) {
+                failed++;
+                log.warn("Не удалось перечитать манифест системы {} ({}): {}",
+                        source.systemId(), source.manifestUrl(), exception.getMessage());
+            }
+        }
+
+        return new ManifestRefreshSummary(updated, unchanged, failed);
+    }
+
+    /**
+     * Перечитывает манифест одной системы каталога.
+     *
+     * @return {@code true}, если снимок обновлён
+     */
+    private boolean refreshApproved(CatalogSource source) {
+        SystemManifest manifest = fetchFromRepository(
+                URI.create(source.repositoryUrl()), URI.create(source.manifestUrl()));
+
+        return Boolean.TRUE.equals(transaction.execute(status -> {
+            SystemSubmission submission = require(source.id());
+            // Пока манифест качался, систему могли снять или заменить.
+            if (submission.getStatus() != SubmissionStatus.APPROVED
+                    || manifest.json().equals(submission.getManifestJson())) {
+                return false;
+            }
+            submission.refreshManifest(manifest, clock.instant());
+            return true;
+        }));
     }
 
     public void withdraw(UUID id, UUID userId) {
@@ -227,5 +293,19 @@ public class SubmissionService {
     }
 
     private record Prepared(String repositoryUrl, String manifestUrl, SystemManifest manifest) {
+    }
+
+    /** Откуда перечитывать систему каталога: снимок полей до загрузки, вне транзакции. */
+    private record CatalogSource(UUID id, String systemId, String repositoryUrl, String manifestUrl) {
+    }
+
+    /**
+     * Итог прохода по каталогу.
+     *
+     * @param updated   снимок обновлён: вышла новая версия или поменялся манифест
+     * @param unchanged манифест прежний
+     * @param failed    перечитать не удалось, остался прежний снимок
+     */
+    public record ManifestRefreshSummary(int updated, int unchanged, int failed) {
     }
 }

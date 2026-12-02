@@ -15,7 +15,7 @@ public class UrlPolicyTest {
     public static ManifestProperties properties() {
         return new ManifestProperties(
                 List.of("github.com", "raw.githubusercontent.com", " GitLab.com "),
-                List.of("release-assets.githubusercontent.com"), null, null, null);
+                List.of("release-assets.githubusercontent.com"), null, null, null, null, null);
     }
 
     @Test
