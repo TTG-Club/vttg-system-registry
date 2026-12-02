@@ -19,6 +19,9 @@ import java.util.Locale;
  * @param maxSize       предельный размер манифеста
  * @param timeout       таймаут соединения и чтения
  * @param maxRedirects  сколько переадресаций пройти; каждая проверяется заново
+ * @param refreshInterval     как часто перечитывать манифесты систем каталога;
+ *                            ноль выключает перечитывание по расписанию
+ * @param refreshInitialDelay через сколько после старта сделать первый проход
  */
 @ConfigurationProperties(prefix = "manifest")
 public record ManifestProperties(
@@ -26,7 +29,9 @@ public record ManifestProperties(
         List<String> redirectHosts,
         DataSize maxSize,
         Duration timeout,
-        Integer maxRedirects
+        Integer maxRedirects,
+        Duration refreshInterval,
+        Duration refreshInitialDelay
 ) {
 
     public ManifestProperties {
@@ -35,6 +40,8 @@ public record ManifestProperties(
         maxSize = maxSize == null ? DataSize.ofKilobytes(256) : maxSize;
         timeout = timeout == null ? Duration.ofSeconds(10) : timeout;
         maxRedirects = maxRedirects == null ? 3 : maxRedirects;
+        refreshInterval = refreshInterval == null ? Duration.ofMinutes(15) : refreshInterval;
+        refreshInitialDelay = refreshInitialDelay == null ? Duration.ofMinutes(1) : refreshInitialDelay;
     }
 
     private static List<String> normalize(List<String> hosts) {

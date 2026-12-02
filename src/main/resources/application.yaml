@@ -39,6 +39,10 @@ manifest:
   max-size: ${MANIFEST_MAX_SIZE:256KB}
   timeout: ${MANIFEST_TIMEOUT:10s}
   max-redirects: 3
+  # Перечитывание манифестов одобренных систем: новый релиз попадает в каталог
+  # без кнопки автора. 0 выключает.
+  refresh-interval: ${MANIFEST_REFRESH_INTERVAL:15m}
+  refresh-initial-delay: ${MANIFEST_REFRESH_INITIAL_DELAY:1m}
 
 cors:
   allowed-origins: ${CORS_ALLOWED_ORIGINS:https://new.ttg.club,https://ttg.club,https://dev.ttg.club}
