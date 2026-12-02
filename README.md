@@ -153,9 +153,6 @@ APPROVED ──одобрена заявка-замена того же авто
 
 ## Деплой
 
-`.github/workflows/deploy.yml` работает как у остальных сервисов: пуш в
-`main` или `dev` собирает образ через `TTG-Club/shared-workflows/standard@v1`
-и выкатывает его в Dokploy (`main` → прод, `dev` → стенд). В репозитории
-нужны секреты `DOKPLOY_APP_ID_PROD`, `DOKPLOY_APP_ID_DEV`, `DOKPLOY_URL`,
-`DOKPLOY_API_KEY`, `REGISTRY_URL`, `REGISTRY_USERNAME`, `REGISTRY_PASSWORD`,
-`COSIGN_PRIVATE_KEY`.
+Dokploy сам собирает приложение из GitHub по `Dockerfile` и обновляет его по
+пушу в ветку (`main` → прод). Отдельного хранилища образов и сценария сборки
+в GitHub Actions нет.
